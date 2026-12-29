@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LARY — Reset Password</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 420px; margin: 40px auto; padding: 0 20px; color: #1a1a1a; line-height: 1.6; }
+  h1 { font-size: 28px; margin-bottom: 4px; } a { color: #B026FF; }
+  .muted { color: #777; font-size: 14px; margin-top: 0; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
+  input { width: 100%; box-sizing: border-box; font-size: 17px; padding: 12px; border: 1px solid #ccc; border-radius: 10px; }
+  input:focus { outline: none; border-color: #B026FF; }
+  button { width: 100%; margin-top: 22px; font-size: 17px; font-weight: 700; padding: 14px; border: 0; border-radius: 10px; background: #B026FF; color: #fff; }
+  button:disabled { opacity: .5; }
+  .msg { margin-top: 18px; padding: 12px 14px; border-radius: 10px; font-size: 15px; display: none; }
+  .err { background: #fdecea; color: #a4231a; }
+  .ok  { background: #f3e6ff; color: #6a0fab; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<h1>Reset your password</h1>
+<p class="muted">LARY</p>
+
+<div id="form" class="hide">
+  <label for="pw">New password</label>
+  <input id="pw" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+  <label for="pw2">Confirm new password</label>
+  <input id="pw2" type="password" autocomplete="new-password" />
+  <button id="go">Set new password</button>
+</div>
+
+<div id="msg" class="msg"></div>
+
+<script>
+(function () {
+  var URL_BASE = "https://hhirfzeuptfzfpvztury.supabase.co";
+  var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhoaXJmemV1cHRmemZwdnp0dXJ5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA3MDExNzUsImV4cCI6MjA5NjI3NzE3NX0._LyWPbaOZtDx2jMmTa6q-dey2Bh9xbplrkKhZXnSaHI";
+
+  var form = document.getElementById("form");
+  var msg = document.getElementById("msg");
+  var token = null;
+
+  function show(kind, text) {
+    msg.className = "msg " + kind;
+    msg.textContent = text;
+    msg.style.display = "block";
+  }
+
+  // Supabase returns developer-facing messages for a spent or expired link.
+  function friendly(text) {
+    if (/jwt|token|expired|invalid/i.test(text || "")) {
+      return "Your reset link has expired or has already been used. Request a new password reset from the LARY sign-in screen, then open the link straight away.";
+    }
+    return text;
+  }
+
+  function parse(str) {
+    var out = {};
+    (str || "").replace(/^[#?]/, "").split("&").forEach(function (p) {
+      if (!p) return;
+      var i = p.indexOf("=");
+      out[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, " "));
+    });
+    return out;
+  }
+
+  var hash = parse(location.hash);
+  var query = parse(location.search);
+
+  // Never leave the recovery token sitting in the address bar or history.
+  if (location.hash || location.search) {
+    history.replaceState(null, "", location.pathname);
+  }
+
+  function ready(t) {
+    token = t;
+    form.className = "";
+    document.getElementById("pw").focus();
+  }
+
+  if (hash.error_description || hash.error) {
+    show("err", (hash.error_description || hash.error) + ". Request a new reset email from the app and open the link straight away — these links are single-use and expire.");
+  } else if (hash.access_token) {
+    ready(hash.access_token);
+  } else if ((query.token_hash || query.token) && (query.type || "recovery") === "recovery") {
+    // Newer-style link: exchange the hash for a session first.
+    show("ok", "Checking your link…");
+    fetch(URL_BASE + "/auth/v1/verify", {
+      method: "POST",
+      headers: { "apikey": ANON, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "recovery", token_hash: query.token_hash || query.token })
+    })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.body.access_token) {
+          throw new Error((res.body && (res.body.msg || res.body.error_description)) || "This link has expired or has already been used.");
+        }
+        msg.style.display = "none";
+        ready(res.body.access_token);
+      })
+      .catch(function (e) { show("err", friendly(e.message)); });
+  } else {
+    show("err", "Open this page using the reset link in your email. If you came here directly, request a password reset from the LARY sign-in screen first.");
+  }
+
+  document.getElementById("go").addEventListener("click", function () {
+    var pw = document.getElementById("pw").value;
+    var pw2 = document.getElementById("pw2").value;
+    if (pw.length < 8) return show("err", "Password must be at least 8 characters.");
+    if (pw !== pw2) return show("err", "The two passwords do not match.");
+
+    var btn = document.getElementById("go");
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+
+    fetch(URL_BASE + "/auth/v1/user", {
+      method: "PUT",
+      headers: { "apikey": ANON, "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pw })
+    })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error((res.body && (res.body.msg || res.body.error_description || res.body.message)) || "Could not update the password.");
+        }
+        form.className = "hide";
+        show("ok", "Password updated. Open LARY and sign in with your new password.");
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = "Set new password";
+        show("err", friendly(e.message));
+      });
+  });
+})();
+</script>
+</body>
+</html>
